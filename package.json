@@ -1,0 +1,26 @@
+{
+  "name": "spending-connector",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Claude Big Spender Connector: read-only personal spending connector: Plaid transactions served to Claude over MCP, on Cloudflare Workers + D1.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc -p .",
+    "migrate:local": "wrangler d1 migrations apply spending-connector --local",
+    "migrate:remote": "wrangler d1 migrations apply spending-connector --remote",
+    "hash-password": "node scripts/hash-password.mjs",
+    "test:e2e": "node test/e2e-sandbox.mjs"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.4.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261210.1",
+    "typescript": "5.9.3",
+    "wrangler": "4.173.1"
+  }
+}

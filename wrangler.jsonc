@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "spending-connector",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  // The deployed URL, e.g. https://spending-connector.<you>.workers.dev (no trailing slash). Not a secret.
+  "vars": { "PUBLIC_URL": "https://spending-connector.e-aiudi.workers.dev" },
+  // Sync every 4 hours.
+  "triggers": { "crons": ["0 */4 * * *"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "spending-connector",
+      // Filled in by `wrangler d1 create spending-connector` (see README).
+      "database_id": "d19d635a-4e65-47a5-bf0c-3275b6d2f0b8",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Required by @cloudflare/workers-oauth-provider for OAuth grants and tokens (stored hashed).
+  "kv_namespaces": [
+    {
+      "binding": "OAUTH_KV",
+      // Filled in by `wrangler kv namespace create OAUTH_KV` (see README).
+      "id": "9cafa24aa60f45ffaef07dfcbea1ce7e"
+    }
+  ]
+  // Secrets (set with `wrangler secret put`, never in this file):
+  // PLAID_CLIENT_ID, PLAID_SECRET, PLAID_ENV, TOKEN_KEY, LOGIN_PASSWORD_HASH
+}
