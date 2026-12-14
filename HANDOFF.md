@@ -28,6 +28,17 @@ Evan connected Wealthfront and Fidelity even though the earlier plan said to ski
 
 Next: any other card issuer Evan spends from (ask which). 5 slots left. Never use "Connect a bank" for a bank already listed. Use Reconnect (update mode).
 
+## Pending deploy: get_balances (branch `add-balances`, 2026-12-14)
+
+Adds `migrations/0002_balances.sql`, stores cached balances from `/accounts/get` on every sync (included with transactions, no extra Plaid charge), and a `get_balances` tool. Typechecked, bundle dry-run OK, migration and upsert SQL tested locally. Not deployed: the chat session that wrote it can't reach api.cloudflare.com.
+
+Deploy from Evans Cloud Environment, in this order (the migration MUST run first, or every sync fails on the new columns):
+1. `git checkout add-balances && npm ci && npm run typecheck`
+2. `npm run migrate:remote`
+3. `npx wrangler deploy`
+4. Call `refresh_now`, then `get_balances` from Claude; every account should show a balance.
+5. Merge `add-balances` into `main` and push.
+
 ## Then
 
 1. Compare December so far against Rocket Money for the same dates, account by account. Expect differences only from pending vs posted timing.
