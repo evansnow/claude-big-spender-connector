@@ -1,11 +1,12 @@
 # Handoff: Claude Big Spender Connector
 
-Status as of 2026-12-13 01:00 UTC. Built in the session "Claude Big Spender Connector (Plaid + Cloudflare MCP)"; connections and security checked in "Claude Big Spender Connector: ship patch".
+Status as of 2026-12-14 06:30 UTC. Built in the session "Claude Big Spender Connector (Plaid + Cloudflare MCP)"; connections and security checked in "Claude Big Spender Connector: ship patch".
 
 ## What is live
 
 - Worker `spending-connector` at https://spending-connector.e-aiudi.workers.dev, on Evan's personal Cloudflare account. D1 `spending-connector`, KV `OAUTH_KV`, cron every 4 hours.
 - `PLAID_ENV` = **production** (switched 2026-12-13 00:20 UTC, deployed version ffbd9422).
+- `get_balances` live since 2026-12-14 06:26 UTC (version 3dfbc7c1). Migration `0002_balances.sql` applied to the remote D1 first, then deployed. After `refresh_now`, all 16 production accounts had a stored balance. Seven leftover sandbox accounts (masks 1000 to 7000, item b1l1...) have none, and `get_balances` hides them because it filters by `PLAID_ENV`.
 - Claude custom connector added by Evan, URL `.../mcp`. It works from chat.
 - Login password and TOKEN_KEY: in Evan's password manager under "Claude Big Spender Connector". Not stored anywhere else.
 
@@ -15,7 +16,7 @@ Status as of 2026-12-13 01:00 UTC. Built in the session "Claude Big Spender Conn
 | --- | --- |
 | Sandbox: Link, sync, every tool, forced ITEM_LOGIN_REQUIRED shows in sync_status, update mode fixes it | Done. `test/e2e-sandbox.mjs` passed against the live Worker (44 checks), and Evan fixed the forced error with Reconnect in his own browser. Pending to posted replacement checked locally (`test/pending-sandbox.mjs`). |
 | Connector shows up in Claude and tools work from a chat | Done 2026-12-13 |
-| Production: December transactions match Rocket Money within pending timing | **Not done.** Connect remaining banks first. |
+| Production: December transactions match Rocket Money within pending timing | Done 2026-12-12 (Mountain). Dec 1 to 12 matched all 26 transactions the Rocket Money sync had counted, to the cent. Only differences were 3 newer charges Rocket Money hadn't picked up yet. |
 | README covers redeploy, rotation, reconnect, 10-connection cap | Done |
 
 ## Production connections (5 of 10 used)
@@ -28,21 +29,9 @@ Evan connected Wealthfront and Fidelity even though the earlier plan said to ski
 
 Next: any other card issuer Evan spends from (ask which). 5 slots left. Never use "Connect a bank" for a bank already listed. Use Reconnect (update mode).
 
-## Pending deploy: get_balances (branch `add-balances`, 2026-12-14)
+## "Can I afford it" page
 
-Adds `migrations/0002_balances.sql`, stores cached balances from `/accounts/get` on every sync (included with transactions, no extra Plaid charge), and a `get_balances` tool. Typechecked, bundle dry-run OK, migration and upsert SQL tested locally. Not deployed: the chat session that wrote it can't reach api.cloudflare.com.
-
-Deploy from Evans Cloud Environment, in this order (the migration MUST run first, or every sync fails on the new columns):
-1. `git checkout add-balances && npm ci && npm run typecheck`
-2. `npm run migrate:remote`
-3. `npx wrangler deploy`
-4. Call `refresh_now`, then `get_balances` from Claude; every account should show a balance.
-5. Merge `add-balances` into `main` and push.
-
-## Then
-
-1. Compare December so far against Rocket Money for the same dates, account by account. Expect differences only from pending vs posted timing.
-2. Switch the "Can I afford it" page (https://claude.ai/artifact/7kbzR9ooWi93AGJi3YYpGC, slug 36ad609c-5547-4a5d-979b-a6b2f96cfbd5) to this connector. Today the scheduled task "Nightly spending sync for Can I afford it" (10:47pm Mountain) fills its `sync/latest` doc by reading Rocket Money in Chrome on Evan's Dell or Mac; on 2026-12-13 that data only counted through Dec 7. That task is tied to his computer, so its prompt can't be edited from a cloud session. Plan: a new cloud scheduled task that uses this connector's `get_transactions` every few hours with the same category rules, overrides and log matching, run side by side with the Rocket Money one for a few nights, then turn the old one off with Evan's OK. Evan has not decided yet.
+Switched to this connector on 2026-12-12 (Mountain). The scheduled task "Nightly spending sync for Can I afford it (Big Spender)" (cloud, 10:47pm Mountain, Personal spending connector attached) maps Plaid categories into the page's `sync/latest` doc and notifies Evan only when something is new: a category or the week newly over budget, a bank newly needing a reconnect, or a failed sync. The old Rocket Money Chrome task is turned off, not deleted. Per-transaction overrides live in the page's `settings/overrides` doc; `cat: "ignore"` drops a transaction (used for purchases Abby paid back through Cash App, which isn't connected).
 
 The page opens fine on Evan's iPhone (checked 2026-12-13). It is the tool for the register: it answers instantly, while asking Claude in chat takes several seconds of model time.
 
