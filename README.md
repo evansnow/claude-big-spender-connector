@@ -27,6 +27,7 @@ Amounts are USD. Positive means money spent, negative means money in (Plaid's si
 | Tool | Input | Returns |
 | --- | --- | --- |
 | `list_accounts` | none | Each bank and its accounts: name, mask, type, subtype, status, last successful sync |
+| `get_balances` | none | Each account's current, available and limit balance, plus totals (cash, cash available, credit card owed, loans owed, investments, net). Cached from Plaid `/accounts/get` on every sync (no extra Plaid charge); banks update Plaid about daily. Real-time `/accounts/balance/get` is billed per call and not used. |
 | `get_transactions` | `start_date`, `end_date` (YYYY-MM-DD, inclusive), optional `account_mask`, `category`, `search`, `include_pending` (default true), `limit` (default 500, max 5000) | Transactions newest first with every stored field. `truncated: true` means there were more than `limit`. |
 | `spending_by_category` | `start_date`, `end_date`, optional `include_pending` | Spent, refunds and net per Plaid primary and detailed category. Excludes `TRANSFER_IN`, `LOAN_PAYMENTS` (includes credit card payments), `INCOME`, and transfers to my own accounts (`TRANSFER_OUT_ACCOUNT_TRANSFER`, `TRANSFER_OUT_SAVINGS`, `TRANSFER_OUT_INVESTMENT_AND_RETIREMENT_FUNDS`). Lists what it excluded. Cash withdrawals and payments to other people stay in. |
 | `sync_status` | none | Per bank: last sync, last error, `needs_reconnect`, and the `/link` URL to fix it |

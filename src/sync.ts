@@ -112,25 +112,73 @@ function txnUpsert(env: Env, itemId: string, t: any, maskByAccount: Map<string, 
   );
 }
 
+const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+
+/**
+ * Upsert accounts. When an account carries Plaid balances, store them; when it doesn't,
+ * keep the balances already stored (so a response without balances never blanks them).
+ */
 export function accountUpserts(env: Env, itemId: string, accounts: any[], now: string) {
-  return accounts.map((a) =>
-    env.DB.prepare(
-      `INSERT INTO accounts (account_id, item_id, name, official_name, mask, type, subtype, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+  return accounts.map((a) => {
+    const b = a.balances;
+    const hasBal = !!b && (num(b.current) !== null || num(b.available) !== null);
+    return env.DB.prepare(
+      `INSERT INTO accounts (account_id, item_id, name, official_name, mask, type, subtype, updated_at,
+         balance_current, balance_available, balance_limit, balance_currency, balance_bank_updated_at, balance_fetched_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
        ON CONFLICT(account_id) DO UPDATE SET item_id = excluded.item_id, name = excluded.name,
          official_name = excluded.official_name, mask = excluded.mask, type = excluded.type,
-         subtype = excluded.subtype, updated_at = excluded.updated_at`,
-    ).bind(a.account_id, itemId, a.name ?? null, a.official_name ?? null, a.mask ?? null, a.type ?? null, a.subtype ?? null, now),
-  );
+         subtype = excluded.subtype, updated_at = excluded.updated_at,
+         balance_current = CASE WHEN ?15 THEN excluded.balance_current ELSE accounts.balance_current END,
+         balance_available = CASE WHEN ?15 THEN excluded.balance_available ELSE accounts.balance_available END,
+         balance_limit = CASE WHEN ?15 THEN excluded.balance_limit ELSE accounts.balance_limit END,
+         balance_currency = CASE WHEN ?15 THEN excluded.balance_currency ELSE accounts.balance_currency END,
+         balance_bank_updated_at = CASE WHEN ?15 THEN excluded.balance_bank_updated_at ELSE accounts.balance_bank_updated_at END,
+         balance_fetched_at = CASE WHEN ?15 THEN excluded.balance_fetched_at ELSE accounts.balance_fetched_at END`,
+    ).bind(
+      a.account_id,
+      itemId,
+      a.name ?? null,
+      a.official_name ?? null,
+      a.mask ?? null,
+      a.type ?? null,
+      a.subtype ?? null,
+      now,
+      hasBal ? num(b.current) : null,
+      hasBal ? num(b.available) : null,
+      hasBal ? num(b.limit) : null,
+      hasBal ? (b.iso_currency_code ?? b.unofficial_currency_code ?? null) : null,
+      hasBal ? (b.last_updated_datetime ?? null) : null,
+      hasBal ? now : null,
+      hasBal ? 1 : 0,
+    );
+  });
+}
+
+/**
+ * Cached balances from /accounts/get. Included with the transactions product at no extra charge;
+ * Plaid refreshes them when it refreshes transactions (about daily for most banks).
+ * Real-time /accounts/balance/get is billed per call and is deliberately not used.
+ * Returns null on any error so a balance problem never fails the transaction sync.
+ */
+async function cachedAccounts(env: Env, accessToken: string): Promise<any[] | null> {
+  try {
+    const r = await plaid<{ accounts: any[] }>(env, "/accounts/get", { access_token: accessToken });
+    return Array.isArray(r.accounts) ? r.accounts : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function syncItem(env: Env, item: ItemRow): Promise<SyncCounts> {
   const base = { item_id: item.item_id, institution: item.institution_name };
   const now = nowIso();
   let pulled;
+  let balanceAccounts: any[] | null = null;
   try {
     const accessToken = await itemAccessToken(env, item);
     pulled = await pullAll(env, accessToken, item.cursor);
+    balanceAccounts = await cachedAccounts(env, accessToken);
   } catch (e) {
     if (e instanceof PlaidError) {
       const reconnect = isItemError(e);
@@ -155,7 +203,10 @@ export async function syncItem(env: Env, item: ItemRow): Promise<SyncCounts> {
   const known = await env.DB.prepare(`SELECT account_id, mask FROM accounts WHERE item_id = ?1`).bind(item.item_id).all<{ account_id: string; mask: string | null }>();
   for (const r of known.results) if (!maskByAccount.has(r.account_id)) maskByAccount.set(r.account_id, r.mask);
 
-  const stmts: D1PreparedStatement[] = [...accountUpserts(env, item.item_id, accounts, now)];
+  // Prefer /accounts/get (has balances); fall back to the accounts in the sync response.
+  const acctRows = balanceAccounts && balanceAccounts.length ? balanceAccounts : accounts;
+  for (const a of acctRows) if (!maskByAccount.has(a.account_id)) maskByAccount.set(a.account_id, a.mask ?? null);
+  const stmts: D1PreparedStatement[] = [...accountUpserts(env, item.item_id, acctRows, now)];
   for (const t of [...added, ...modified]) stmts.push(txnUpsert(env, item.item_id, t, maskByAccount, now));
   // A posted transaction replaces its pending one.
   const replacedPending = [...added, ...modified].filter((t) => !t.pending && t.pending_transaction_id).map((t) => t.pending_transaction_id);

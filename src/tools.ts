@@ -44,6 +44,60 @@ export async function listAccounts(env: Env) {
   };
 }
 
+export async function getBalances(env: Env) {
+  const items = await currentItems(env);
+  const rows = await env.DB.prepare(
+    `SELECT a.* FROM accounts a JOIN items i ON i.item_id = a.item_id WHERE i.plaid_env = ?1 ORDER BY a.type, a.name`,
+  )
+    .bind(plaidEnv(env))
+    .all<any>();
+  const round = (x: number) => Math.round(x * 100) / 100;
+  const instByItem = new Map(items.map((i) => [i.item_id, i]));
+  const totals = { cash: 0, cash_available: 0, credit_card_owed: 0, loans_owed: 0, investments: 0 };
+  const accounts = rows.results.map((a) => {
+    const cur = a.balance_current as number | null;
+    const avail = a.balance_available as number | null;
+    if (cur !== null || avail !== null) {
+      if (a.type === "depository") {
+        totals.cash += cur ?? avail ?? 0;
+        totals.cash_available += avail ?? cur ?? 0;
+      } else if (a.type === "credit") totals.credit_card_owed += cur ?? 0;
+      else if (a.type === "loan") totals.loans_owed += cur ?? 0;
+      else if (a.type === "investment") totals.investments += cur ?? 0;
+    }
+    const inst = instByItem.get(a.item_id);
+    return {
+      institution: inst?.institution_name ?? null,
+      name: a.name,
+      mask: a.mask,
+      type: a.type,
+      subtype: a.subtype,
+      current: cur,
+      available: avail,
+      limit: a.balance_limit,
+      currency: a.balance_currency,
+      bank_updated_at: a.balance_bank_updated_at,
+      fetched_at: a.balance_fetched_at,
+      connection: inst?.needs_reconnect ? "needs_reconnect" : "healthy",
+    };
+  });
+  const missing = accounts.filter((a) => a.current === null && a.available === null).map((a) => `${a.institution} ${a.name} (${a.mask})`);
+  return {
+    plaid_environment: plaidEnv(env),
+    note: "Cached balances from Plaid, refreshed on each sync (every 4 hours, or refresh_now). Banks update Plaid about once a day, so a balance can trail recent pending charges. Credit 'current' is the amount owed; loan 'current' is principal owed; investment 'current' is total value.",
+    totals: {
+      cash: round(totals.cash),
+      cash_available: round(totals.cash_available),
+      credit_card_owed: round(totals.credit_card_owed),
+      loans_owed: round(totals.loans_owed),
+      investments: round(totals.investments),
+      net: round(totals.cash + totals.investments - totals.credit_card_owed - totals.loans_owed),
+    },
+    accounts,
+    accounts_without_balance: missing,
+  };
+}
+
 export interface TxnQuery {
   start_date: string;
   end_date: string;
@@ -170,6 +224,17 @@ export function buildMcpServer(env: Env, origin: string): McpServer {
       annotations: { ...ro, title: "List accounts" },
     },
     async () => json(await listAccounts(env)),
+  );
+
+  server.registerTool(
+    "get_balances",
+    {
+      description:
+        "Current balance of every connected account (checking, savings, credit cards, loans, investments), with totals: cash, cash available, credit card owed, loans owed, investments and net. Cached from Plaid on each sync; each account shows when it was fetched and, if the bank says, when the bank last updated it. Credit card 'current' is the amount owed and 'available' is credit left; loan 'current' is principal owed; investment 'current' is total value.",
+      inputSchema: z.object({}),
+      annotations: { ...ro, title: "Get balances" },
+    },
+    async () => json(await getBalances(env)),
   );
 
   server.registerTool(
